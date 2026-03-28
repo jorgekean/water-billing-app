@@ -1,0 +1,85 @@
+// packages/database/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql" // Or "mysql" / "sqlserver" depending on your preference
+  url      = env("DATABASE_URL")
+}
+
+// 1. Users (Admins, Cashiers, Field Readers)
+model User {
+  id           String         @id @default(cuid())
+  email        String?        @unique
+  pinHash      String?        // For offline PWA unlock
+  role         Role           @default(READER)
+  name         String
+  readings     MeterReading[] // Relation to track who read what meter
+  createdAt    DateTime       @default(now())
+}
+
+enum Role {
+  ADMIN
+  CASHIER
+  READER
+}
+
+// 2. Subscribers (The Households)
+model Subscriber {
+  id             String         @id @default(cuid())
+  accountNumber  String         @unique
+  meterSerial    String?
+  name           String
+  address        String
+  zone           String         // e.g., "Barangay 1 - Route A"
+  sequenceOrder  Int            // The walking order for the reader
+  classification String         // "Residential", "Commercial", "Senior"
+  status         Status         @default(ACTIVE)
+  readings       MeterReading[]
+}
+
+enum Status {
+  ACTIVE
+  DISCONNECTED
+  MAINTENANCE
+}
+
+// 3. The Tariffs (Pricing Matrix)
+model TariffMatrix {
+  id             String   @id @default(cuid())
+  classification String   // "Residential"
+  minCuM         Int      // e.g., 0
+  maxCuM         Int      // e.g., 10
+  baseRate       Decimal  @db.Decimal(10, 2)
+  perCuMRate     Decimal  @db.Decimal(10, 2) // Rate per extra cubic meter
+  active         Boolean  @default(true)
+}
+
+// 4. The Core Transaction: Meter Readings
+model MeterReading {
+  id               String     @id // Provided by the PWA (UUID generated offline)
+  subscriberId     String
+  subscriber       Subscriber @relation(fields: [subscriberId], references: [id])
+  readerId         String
+  reader           User       @relation(fields: [readerId], references: [id])
+  
+  previousReading  Decimal    @db.Decimal(10, 2)
+  currentReading   Decimal    @db.Decimal(10, 2)
+  consumption      Decimal    @db.Decimal(10, 2)
+  amountDue        Decimal    @db.Decimal(10, 2) // Calculated offline, verified by server
+  
+  isBilled         Boolean    @default(true)
+  paymentStatus    PayStatus  @default(UNPAID)
+  
+  // The crucial offline-sync timestamps
+  readAt           DateTime   // The exact time the reader hit "Submit" on the PWA
+  syncedAt         DateTime   @default(now()) // When Fastify received the payload
+}
+
+enum PayStatus {
+  UNPAID
+  PARTIAL
+  PAID
+}
